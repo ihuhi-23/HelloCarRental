@@ -39,7 +39,7 @@ struct PersonalCenter {
   }
 
   // 作用：选择本地图片转 base64，调用 HttpUtil.uploadAvatar() 上传头像
-  private async pickAvatar() {
+  private async pickAvatar(): Promise<void> {
     if (this.isUploading) return;
     try {
       const options = new photoAccessHelper.PhotoSelectOptions();
@@ -48,22 +48,27 @@ struct PersonalCenter {
       const picker = new photoAccessHelper.PhotoViewPicker();
       const result = await picker.select(options);
       if (!result.photoUris || result.photoUris.length === 0) return;
-      const uri = result.photoUris[0];
-      const stat = fs.statSync(uri);
+      this.isUploading = true;
+      const uri: string = result.photoUris[0];
+      const stat: fs.Stat = await fs.stat(uri);
       if (stat.size > 2 * 1024 * 1024) {
         promptAction.showToast({ message: '头像不能超过 2MB，请换一张图片' });
         return;
       }
-      const file = fs.openSync(uri, fs.OpenMode.READ_ONLY);
-      const buffer = new ArrayBuffer(stat.size);
-      fs.readSync(file.fd, buffer);
-      fs.closeSync(file);
-      const helper = new util.Base64Helper();
-      const base64: string = helper.encodeToStringSync(new Uint8Array(buffer));
+      const buffer: ArrayBuffer = new ArrayBuffer(stat.size);
+      const file: fs.File = await fs.open(uri, fs.OpenMode.READ_ONLY);
+      try {
+        const bytesRead: number = await fs.read(file.fd, buffer);
+        if (bytesRead !== stat.size) {
+          throw new Error('Incomplete avatar read');
+        }
+      } finally {
+        await fs.close(file);
+      }
+      const helper: util.Base64Helper = new util.Base64Helper();
+      const base64: string = await helper.encodeToString(new Uint8Array(buffer));
 
-      this.isUploading = true;
       const res: AuthResult = await uploadAvatar(base64, this.getExt(uri));
-      this.isUploading = false;
       if (res.success) {
         this.userInfo = await fetchUser();
         promptAction.showToast({ message: '头像已更新' });
@@ -71,9 +76,10 @@ struct PersonalCenter {
         promptAction.showToast({ message: res.message });
       }
     } catch (e) {
-      this.isUploading = false;
       console.error('Pick avatar failed', e);
       promptAction.showToast({ message: '选择图片失败' });
+    } finally {
+      this.isUploading = false;
     }
   }
 
